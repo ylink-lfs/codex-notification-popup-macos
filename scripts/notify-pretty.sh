@@ -1,46 +1,66 @@
-#!/usr/bin/env bash
+#!/bin/bash
+# Keep the owned Stop command compatible with existing Codex trust records.
+kind=$1
+# A session started before migration can still have the old approval hook loaded.
+[[ $kind == permission && $# == 1 ]] && exit 0
+directory=${2:-${CODEX_PROJECT_DIR:-$PWD}}
+detail=${3:-}
+project=$(basename "$directory")
+host=127.0.0.1
+if [[ ${DEVCONTAINER:-} == true ]]; then
+    host=${CODEX_NOTIFY_HOST:-host.docker.internal}
+    project=${CODEX_NOTIFY_PROJECT_NAME:-${DEVCONTAINER_RUNTIME_NAME:-$project}}
+    directory=${CODEX_NOTIFY_HOST_WORKSPACE:-}
+fi
 
-set -u
-
-TYPE="${1:-stop}"
-PROJECT_DIR="${CODEX_PROJECT_DIR:-$PWD}"
-PROJECT_NAME="${CODEX_PROJECT_NAME:-$(basename "$PROJECT_DIR")}"
-CODEX_HOME_DIR="${CODEX_HOME:-$HOME/.codex}"
-
-CODEX_ICON_PNG="$CODEX_HOME_DIR/icons/codex_icon.png"
-CODEX_ICON_URL="file://$CODEX_ICON_PNG"
-NOTIFIER_BIN="$CODEX_HOME_DIR/codex-notifier.app/Contents/MacOS/terminal-notifier"
-
-notify() {
-    if [ -n "${CODEX_NOTIFICATION_OPEN_COMMAND:-}" ]; then
-        /bin/bash -c '"$1" "${@:3}" -execute "$2" >/dev/null 2>&1 || true' \
-            _ "$NOTIFIER_BIN" "$CODEX_NOTIFICATION_OPEN_COMMAND" "$@" >/dev/null 2>&1 || true
-    else
-        /bin/bash -c '"$1" "${@:2}" >/dev/null 2>&1 || true' \
-            _ "$NOTIFIER_BIN" "$@" >/dev/null 2>&1 || true
+if [[ $kind == stop ]]; then
+    trap 'printf "{}\n"' EXIT
+    if [[ $# == 1 && ! -t 0 ]]; then
+        IFS= read -r -d '' -t 2 payload
+        # Only send the session ID to the observer, never the assistant response.
+        if [[ $payload =~ \"session_id\"[[:space:]]*:[[:space:]]*\"([a-zA-Z0-9_-]+)\" ]]; then
+            sock="${CODEX_HOME:-$HOME/.codex}/app-server-control/notify.sock"
+            curl -fsS --max-time 1 --noproxy localhost --unix-socket "$sock" \
+                "http://localhost/${BASH_REMATCH[1]}" >/dev/null 2>&1 && exit 0
+        fi
     fi
+fi
+
+base="http://$host:51245"
+post() {
+    curl -s --noproxy "$host" --max-time 2 -o /dev/null -w '%{http_code}' \
+        --data-urlencode "type=$kind" --data-urlencode "project=$project" \
+        --data-urlencode "directory=$directory" --data-urlencode "detail=$detail" "$base/notify"
 }
-
-case "$TYPE" in
-    stop)
-        notify \
-            -title "${CODEX_NOTIFICATION_STOP_TITLE:-Codex task complete}" \
-            -subtitle "Project: $PROJECT_NAME" \
-            -message "${CODEX_NOTIFICATION_STOP_MESSAGE:-Codex finished the current turn.}" \
-            -sound "${CODEX_NOTIFICATION_STOP_SOUND:-Glass}" \
-            -appIcon "$CODEX_ICON_URL" \
-            -group "codex-stop-$PROJECT_NAME"
-        ;;
-    permission | permission-request)
-        notify \
-            -title "${CODEX_NOTIFICATION_PERMISSION_TITLE:-Codex needs approval}" \
-            -subtitle "Project: $PROJECT_NAME" \
-            -message "${CODEX_NOTIFICATION_PERMISSION_MESSAGE:-Codex is waiting for your permission.}" \
-            -sound "${CODEX_NOTIFICATION_PERMISSION_SOUND:-Submarine}" \
-            -appIcon "$CODEX_ICON_URL" \
-            -group "codex-permission-$PROJECT_NAME"
-        ;;
+code=$(post)
+result=$?
+[[ $code == 2* ]] && exit 0
+if [[ ${DEVCONTAINER:-} == true ]]; then
+    echo "Host notification failed (HTTP $code)" >&2
+    exit 0
+fi
+# Only replay a connection failure. A timeout or HTTP 500 can follow Telegram delivery.
+if [[ $result == 28 ]] && curl -fs --noproxy "$host" --max-time 1 "$base/health" >/dev/null; then
+    exit 0
+fi
+if [[ $result == 7 ]]; then
+    launchctl kickstart "gui/$UID/local.codex.notify-pretty" >/dev/null 2>&1
+    for i in {1..10}; do
+        sleep .2
+        if curl -fs --noproxy "$host" --max-time 1 "$base/health" >/dev/null; then
+            [[ $(post) == 2* ]] && exit 0
+            break
+        fi
+    done
+fi
+case "$kind" in
+    stop) title="Codex task complete"; sound=Glass; message="Codex finished the current turn." ;;
+    permission) title="Codex needs approval"; sound=Submarine; message="Codex is waiting for your permission." ;;
+    input) title="Codex needs input"; sound=Submarine; message="Codex is waiting for your answer." ;;
+    apierror) title="Codex response interrupted"; sound=Funk; message="The turn failed. $detail" ;;
+    *) exit 0 ;;
 esac
-
-# Codex hooks expect JSON on stdout for successful hook exits.
-printf '{}\n'
+"$HOME/.codex/codex-notifier.app/Contents/MacOS/terminal-notifier" \
+    -title "$title" -subtitle "Project: $project" -message "$message" -sound "$sound" \
+    -group "codex-$kind-$project" -appIcon "file://$HOME/.codex/icons/codex_icon.png" >/dev/null
+exit 0

@@ -1,0 +1,5 @@
+{
+  "name": "codex-notification-macos",
+  "private": true,
+  "dependencies": {"ws": "8.22.0"}
+}

@@ -101,7 +101,7 @@ mkdir -p "$private_dir"
 chmod 700 "$private_dir"
 backup=$(mktemp -d "$private_dir/backup.XXXXXXXX")
 echo "Rollback files: $backup"
-for old in "$config_file" "$launch_agent" "$observer_agent" "$codex_dir"/scripts/notify-{pretty.sh,pretty-server.py,observer.cjs,workspaces.json} "$codex_dir/scripts/node_modules/ws"; do
+for old in "$config_file" "$launch_agent" "$observer_agent" "$codex_dir"/scripts/notify-{pretty.sh,pretty-server.py,observer.cjs} "$codex_dir/scripts/node_modules/ws" "$codex_dir/scripts/tomlkit"; do
     if [[ -e "$old" ]]; then
         /usr/bin/ditto "$old" "$backup/$(basename "$old")"
     fi
@@ -124,9 +124,9 @@ for label in "$observer_label" "$LABEL"; do
     fi
 done
 /usr/bin/ditto "$temp_dir/node_modules/ws" "$codex_dir/scripts/node_modules/ws"
+/usr/bin/ditto "$temp_dir"/config-venv/lib/python*/site-packages/tomlkit "$codex_dir/scripts/tomlkit"
 install -m 0755 "$root_dir"/scripts/notify-{pretty.sh,pretty-server.py,observer.cjs} "$codex_dir/scripts/"
 install -m 0644 "$root_dir/assets/codex-icon-256.png" "$codex_dir/icons/codex_icon.png"
-install -m 0600 "$temp_dir/stage/scripts/notify-workspaces.json" "$codex_dir/scripts/"
 mv "$temp_dir/stage/config.toml" "$config_file"
 for label in "$LABEL" "$observer_label"; do
     install -m 0600 "$temp_dir/$label.plist" "$launch_agents_dir/$label.plist"

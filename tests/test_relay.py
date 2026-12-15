@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import unquote
 
 
 scripts = Path(__file__).resolve().parents[1] / 'scripts'
@@ -40,17 +41,29 @@ class DeliveryTests(unittest.TestCase):
     def test_only_trusted_directory_can_open_and_stop_never_posts(self):
         project = self.root / "work & 'test'"
         project.mkdir()
-        (self.root / 'scripts').mkdir()
-        (self.root / 'scripts/notify-workspaces.json').write_text(json.dumps([str(project.resolve())]))
+        config = self.root / 'config.toml'
+        table = f'[projects."{project}"]\n'
+        config.write_text(table + 'trust_level = "trusted"')
         with patch.object(relay.subprocess, 'run') as run, patch.object(relay.threading, 'Thread') as worker:
             for directory in [str(self.root), '../', 'https://example.com', '/nonexistent']:
                 relay.deliver('stop', 'demo', directory, '')
                 self.assertNotIn('-open', run.call_args.args[0])
             relay.deliver('stop', 'demo', str(project), '')
             args = run.call_args.args[0]
-            self.assertIn('vscode://file', args[args.index('-open')+1])
+            self.assertEqual(unquote(args[args.index('-open')+1]), 'vscode://file' + str(project.resolve()))
             self.assertNotIn('-execute', args)
+            config.write_text(table + 'trust_level = "untrusted"')
+            relay.deliver('stop', 'demo', str(project), '')
+            self.assertNotIn('-open', run.call_args.args[0])
             worker.assert_not_called()
+
+    def test_invalid_config_keeps_notification_without_click_action(self):
+        config = self.root / 'config.toml'
+        with patch.object(relay.subprocess, 'run') as run:
+            for contents in ['[projects.', 'projects = false', f'[projects]\n"{self.root}" = "trusted"']:
+                config.write_text(contents)
+                self.assertTrue(relay.deliver('stop', 'demo', str(self.root), ''))
+                self.assertNotIn('-open', run.call_args.args[0])
 
     def test_remote_delivery_independent_of_desktop_failure(self):
         with patch.object(relay.subprocess, 'run', side_effect=OSError), patch.object(relay.threading, 'Thread') as worker:

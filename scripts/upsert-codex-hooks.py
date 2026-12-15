@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 
-import json
 import os
 import shlex
 import stat
@@ -140,9 +139,6 @@ def main():
             document = tomlkit.document()
 
         merge_hooks(document, notify_script)
-        workspaces = [str(Path(path).resolve()) for path, project in document.get("projects", {}).items()
-                      if project.get("trust_level") == "trusted" and Path(path).is_absolute()]
-        write_atomic(config_path.parent / "scripts/notify-workspaces.json", json.dumps(workspaces), 0o600)
         write_atomic(config_path, tomlkit.dumps(document), mode)
     except (OSError, ValueError, tomlkit.exceptions.ParseError) as error:
         print(f"ERROR: cannot update {config_path}: {error}", file=sys.stderr)

@@ -8,9 +8,12 @@ import ssl
 import subprocess
 import threading
 import urllib.request
+from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote
+
+import tomlkit
 
 ROOT = Path.home() / ".codex"
 NOTIFIER = ROOT / "codex-notifier.app/Contents/MacOS/terminal-notifier"
@@ -28,9 +31,15 @@ def workspace_url(directory):
         return None
     try:
         path = Path(directory).resolve(strict=True)
-        trusted = json.loads((ROOT / "scripts/notify-workspaces.json").read_text())
-        if str(path) in trusted and path.is_dir():
-            return "vscode://file" + quote(str(path))
+        projects = tomlkit.parse((ROOT / "config.toml").read_text(encoding="utf-8")).get("projects")
+        if not path.is_dir() or not isinstance(projects, Mapping):
+            return None
+        for name, project in projects.items():
+            if not isinstance(project, Mapping) or project.get("trust_level") != "trusted":
+                continue
+            workspace = Path(name)
+            if workspace.is_absolute() and workspace.resolve() == path:
+                return "vscode://file" + quote(str(path))
     except (ValueError, OSError, RuntimeError):
         return None
 
